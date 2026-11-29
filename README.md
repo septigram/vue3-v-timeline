@@ -2,6 +2,8 @@
 
 縦方向の時間軸にイベントを置く Vue 3 コンポーネントです。
 
+![image](./docs/images/vue3-v-timeline.png)
+
 ## インストール
 
 ```sh
@@ -112,6 +114,8 @@ function useUtc(): void {
 npm install
 npm run dev
 ```
+
+![demo](./docs/images/vue3-v-timeline-demo.gif)
 
 ## ライセンス
 
