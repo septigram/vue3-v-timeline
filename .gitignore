@@ -1,0 +1,8 @@
+internals/
+.env
+.cursor/
+venv/
+lenv/
+wenv/
+node_modules/
+dist/
