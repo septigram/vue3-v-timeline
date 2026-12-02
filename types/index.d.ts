@@ -87,7 +87,7 @@ export declare const VTimeline: DefineComponent<
   {},
   {},
   {},
-  { invalid: (payload: TimelineInvalid) => void },
+  { invalid: (payload: TimelineInvalid) => void; click: (event: TimelineEvent) => void },
   string,
   VTimelineProps,
   VTimelineProps,

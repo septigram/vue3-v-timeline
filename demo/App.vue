@@ -64,6 +64,10 @@ function onInvalid(payload: TimelineInvalid): void {
   message.value = `${payload.reason}:${payload.index}`
 }
 
+function onClick(event: TimelineEvent): void {
+  message.value = chronicle(event).title
+}
+
 onMounted(() => {
   applyZone()
   applyRange()
@@ -130,6 +134,7 @@ onMounted(() => {
         :direction="direction"
         :marker-styles="markerStyles"
         @invalid="onInvalid"
+        @click="onClick"
       >
         <template #default="{ event, formattedStart, formattedEnd, displayIndex, total }">
           <article class="card">
@@ -227,7 +232,6 @@ input {
 .card {
   display: grid;
   gap: 2px;
-  padding: 4px 8px;
   font-size: 12px;
 }
 
@@ -239,7 +243,7 @@ input {
 .order {
   max-height: 420px;
   margin: 0;
-  padding-left: 1.2em;
+  padding-left: 2.6em;
   overflow: auto;
   font-size: 12px;
 }

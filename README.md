@@ -77,6 +77,18 @@ const events = ref<TimelineEvent[]>([
 
 開始時刻が軸上で近いイベントは 1 つの群になります。表示されるのは群のうち 1 件で、開始マーカーのクリックで番号が進みます。
 
+マーカーまたはスロットをクリックすると、`click` にそのイベントを渡します。マーカーのクリックは、これまでどおり番号も進めます。渡すのはクリックしたマーカーのイベントであり、進めたあとに表示されるイベントとは限りません。スロットのクリックは、そのとき表示しているイベントを渡し、番号は進めません。
+
+```vue
+<VTimeline :events="events" @click="onClick" />
+```
+
+```ts
+function onClick(event: TimelineEvent): void {
+  console.log(event.id)
+}
+```
+
 ## showRange と setTimezone
 
 テンプレート参照から呼び出します。

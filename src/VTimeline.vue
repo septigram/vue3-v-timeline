@@ -47,6 +47,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   invalid: [payload: TimelineInvalid]
+  click: [event: TimelineEvent]
 }>()
 
 const rootEl = ref<HTMLElement | null>(null)
@@ -69,6 +70,15 @@ let layoutToken = 0
 let resizeObserver: ResizeObserver | null = null
 
 const SLOT_INSET = 30
+const EVENT_BORDER = 1
+const EVENT_PADDING_TOP = 4
+const EVENT_LINE_HEIGHT = 16
+const eventLinkDrop = EVENT_BORDER + EVENT_PADDING_TOP + EVENT_LINE_HEIGHT
+const INDEX_FONT = 10
+const INDEX_CHAR = 7
+const INDEX_PAD_X = 3
+const INDEX_PAD_Y = 2
+const INDEX_AXIS_GAP = 8
 const narrow = computed(() => width.value < 600)
 const scaleWidth = computed(() => (narrow.value ? 56 : 72))
 const markerX = computed(() => scaleWidth.value - 8)
@@ -298,6 +308,23 @@ function markerStyle(id: string) {
   return resolveMarkerStyle(source ? props.markerStyles[source.event.type] : undefined, supportsCssColor)
 }
 
+function indexLabel(marker: DrawnMarker): string {
+  return `${marker.group.displayIndex}/${marker.group.members.length}`
+}
+
+function indexBox(marker: DrawnMarker): { x: number; y: number; width: number; height: number; textX: number } {
+  const width = indexLabel(marker).length * INDEX_CHAR + INDEX_PAD_X * 2
+  const height = INDEX_FONT + INDEX_PAD_Y * 2
+  const right = markerX.value - INDEX_AXIS_GAP
+  return {
+    x: right - width,
+    y: marker.startY - height / 2,
+    width,
+    height,
+    textX: right - INDEX_PAD_X,
+  }
+}
+
 function slotProps(id: string, displayIndex: number, total: number): TimelineSlotProps | null {
   const source = sources.get(id)
   if (!source) return null
@@ -318,6 +345,17 @@ function measureProps(event: ClusterEvent): TimelineSlotProps | null {
 function bindMeasure(id: string, element: Element | null): void {
   if (element instanceof HTMLElement) measureRefs.set(id, element)
   else measureRefs.delete(id)
+}
+
+function emitClick(id: string): void {
+  const source = sources.get(id)
+  if (!source) return
+  emit('click', source.event)
+}
+
+function onMarkerClick(marker: DrawnMarker): void {
+  emitClick(marker.id)
+  cycle(marker.group)
 }
 
 function cycle(group: PlacedGroup): void {
@@ -487,9 +525,10 @@ onBeforeUnmount(() => {
       <div
         v-for="group in visibleGroups"
         :key="group.id"
-        class="v-timeline__slot"
+        class="v-timeline__slot v-timeline__event"
         :data-event-id="group.selected.id"
         :style="{ top: `${group.top}px`, left: `${SLOT_INSET}px` }"
+        @click="emitClick(group.selected.id)"
       >
         <slot v-bind="groupProps(group) ?? undefined" />
       </div>
@@ -526,7 +565,7 @@ onBeforeUnmount(() => {
             :x1="marker.cx"
             :y1="marker.top"
             :x2="slotLeft"
-            :y2="marker.group.top"
+            :y2="marker.group.top + eventLinkDrop"
             :stroke="marker.style.lineColor"
             stroke-width="1"
             :stroke-dasharray="marker.style.strokeDasharray"
@@ -552,18 +591,29 @@ onBeforeUnmount(() => {
           data-role="start"
           :d="marker.hitPath"
           fill="transparent"
-          @click="cycle(marker.group)"
+          @click="onMarkerClick(marker)"
         />
-        <text
-          v-if="marker.selected && marker.group.members.length >= 2"
-          class="v-timeline__index"
-          :x="marker.cx"
-          :y="marker.startY"
-          text-anchor="middle"
-          dominant-baseline="central"
-          font-size="10"
-          :fill="marker.style.lineColor"
-        >{{ marker.group.displayIndex }}/{{ marker.group.members.length }}</text>
+      </g>
+      <g v-for="marker in drawnMarkers" :key="`${marker.id}-index`">
+        <template v-if="marker.selected && marker.group.members.length >= 2">
+          <rect
+            class="v-timeline__index-bg"
+            :x="indexBox(marker).x"
+            :y="indexBox(marker).y"
+            :width="indexBox(marker).width"
+            :height="indexBox(marker).height"
+            fill="#fff"
+          />
+          <text
+            class="v-timeline__index"
+            :x="indexBox(marker).textX"
+            :y="marker.startY"
+            text-anchor="end"
+            dominant-baseline="central"
+            font-size="10"
+            :fill="marker.style.lineColor"
+          >{{ indexLabel(marker) }}</text>
+        </template>
       </g>
     </svg>
     <div class="v-timeline__measure" :style="{ width: `${slotContentWidth}px` }">
@@ -571,7 +621,7 @@ onBeforeUnmount(() => {
         v-for="item in measureItems"
         :key="item.id"
         :ref="(element) => bindMeasure(item.id, element as Element | null)"
-        class="v-timeline__measure-item"
+        class="v-timeline__measure-item v-timeline__event"
       >
         <slot v-bind="measureProps(item) ?? undefined" />
       </div>
@@ -643,7 +693,16 @@ onBeforeUnmount(() => {
   position: absolute;
   left: 30px;
   right: 0;
+  cursor: pointer;
+}
+
+.v-timeline__event {
   box-sizing: border-box;
+  border: 1px solid #94a3b8;
+  border-radius: 8px;
+  background: #fff;
+  padding: 4px 8px;
+  line-height: 16px;
 }
 
 .v-timeline__axis {
@@ -657,9 +716,11 @@ onBeforeUnmount(() => {
 
 .v-timeline__hit {
   pointer-events: all;
+  cursor: pointer;
 }
 
-.v-timeline__index {
+.v-timeline__index,
+.v-timeline__index-bg {
   pointer-events: none;
 }
 
