@@ -2,7 +2,7 @@
 
 縦方向の時間軸にイベントを置く Vue 3 コンポーネントです。
 
-![image](./docs/images/vue3-v-timeline.png)
+![image](https://github.com/septigram/vue3-v-timeline/blob/main/docs/images/vue3-v-timeline.png?raw=true)
 
 ## インストール
 
@@ -127,7 +127,7 @@ npm install
 npm run dev
 ```
 
-![demo](./docs/images/vue3-v-timeline-demo.gif)
+![demo](https://github.com/septigram/vue3-v-timeline/raw/main/docs/images/vue3-v-timeline-demo.gif?raw=true)
 
 ## ライセンス
 

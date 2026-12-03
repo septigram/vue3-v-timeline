@@ -45,4 +45,28 @@ describe('marker overlap', () => {
     expect(placed.find((marker) => marker.id === 'earlier')?.rank).toBe(1)
     expect(placed.find((marker) => marker.id === 'later')?.offset).toBe(3)
   })
+
+  it('直接重ならないマーカーは、期間マーカーや隣を介しても消えない', () => {
+    const long = draft('long', 0, 6, 0, 0, 200)
+    const points = [0, 40, 80, 120, 160, 200].map((top, order) => draft(`p${order}`, top, 6, 10 + order, order + 1))
+    const placed = placeMarkerOffsets([long, ...points])
+    expect(placed.every((marker) => marker.draw)).toBe(true)
+    expect(placed.find((marker) => marker.id === 'long')?.rank).toBe(1)
+    expect(points.every((_, order) => placed.find((marker) => marker.id === `p${order}`)?.rank === 2)).toBe(true)
+
+    const chain = [0, 1, 2, 3, 4, 5, 6, 7].map((order) => draft(String(order), order * 10, 6, order, order))
+    const chained = placeMarkerOffsets(chain)
+    expect(chained.every((marker) => marker.draw)).toBe(true)
+    expect(chained[0].rank).toBe(1)
+    expect(chained.slice(1).every((marker) => marker.rank === 2)).toBe(true)
+  })
+
+  it('画面の下にある開始の早いマーカーも、上の期間マーカーの順位に入る', () => {
+    const placed = placeMarkerOffsets([
+      draft('upper', 0, 6, 100, 1, 100),
+      draft('lower', 80, 6, 0, 0),
+    ])
+    expect(placed.find((marker) => marker.id === 'lower')?.rank).toBe(1)
+    expect(placed.find((marker) => marker.id === 'upper')?.rank).toBe(2)
+  })
 })

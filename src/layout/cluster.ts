@@ -32,8 +32,9 @@ export function inTimeWindow(startMs: number, endMs: number, rangeStart: number,
   const span = rangeEnd - rangeStart
   const windowStart = rangeStart - span
   const windowEnd = rangeEnd + span
-  const inside = (ms: number) => ms >= windowStart && ms <= windowEnd
-  return inside(startMs) || inside(endMs)
+  const eventStart = Math.min(startMs, endMs)
+  const eventEnd = Math.max(startMs, endMs)
+  return eventStart <= windowEnd && eventEnd >= windowStart
 }
 
 export function boxesIntersect(left: Box, right: Box): boolean {

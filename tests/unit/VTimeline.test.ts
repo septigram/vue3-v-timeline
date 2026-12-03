@@ -139,6 +139,26 @@ describe('VTimeline DOM', () => {
     expect(wrapper.find('.v-timeline__index').text()).not.toBe(before)
   })
 
+  it('両端が表示範囲の外にある期間イベントを描き、離れた点のマーカーは残す', async () => {
+    const start = Date.parse('2026-06-15T00:00:00.000Z')
+    const end = start + 86_400_000
+    const events = [
+      { id: 'long', start: start - 10 * 86_400_000, end: end + 10 * 86_400_000, granularity: 'day' as const, type: 'span' },
+      point('a', start + 3_600_000),
+      point('b', start + 12 * 3_600_000),
+      point('c', start + 20 * 3_600_000),
+    ]
+    const wrapper = mount(VTimeline, { props: { events }, slots: { default: '<span class="body" />' } })
+    await settle()
+    api(wrapper).showRange(start, end)
+    await settle()
+    for (const id of ['long', 'a', 'b', 'c']) {
+      expect(wrapper.find(`[data-event-id="${id}"].v-timeline__marker`).exists()).toBe(true)
+    }
+    expect(wrapper.get('[data-event-id="long"].v-timeline__marker').attributes('data-rank')).toBe('1')
+    expect(wrapper.get('[data-event-id="b"].v-timeline__marker').attributes('data-rank')).toBe('2')
+  })
+
   it('UT-DOM-04 不正なイベントは invalid を 1 回出し、有効なイベントは描く', async () => {
     const at = Date.parse('2026-06-15T00:00:00.000Z')
     const onInvalid = vi.fn()

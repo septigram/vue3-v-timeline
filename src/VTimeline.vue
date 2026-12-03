@@ -173,17 +173,19 @@ const scene = computed(() => {
     if (!boxesIntersect(box, viewport)) continue
     visible.add(draft.group.id)
     const hitRadius = draft.style.hitSize / 2
+    const drawTop = clampMarkerY(draft.top, axisHeight.value, draft.radius)
+    const drawBottom = clampMarkerY(draft.bottom, axisHeight.value, draft.radius)
     markers.push({
       id: draft.id,
       group: draft.group,
       selected,
       startY: draft.startY,
       endY: draft.endY,
-      top: draft.top,
+      top: drawTop,
       cx,
       rank: placement.rank,
-      path: markerPath(cx, draft.top, draft.bottom, draft.radius),
-      hitPath: markerPath(cx, draft.top, draft.bottom, hitRadius),
+      path: markerPath(cx, drawTop, drawBottom, draft.radius),
+      hitPath: markerPath(cx, drawTop, drawBottom, hitRadius),
       style: draft.style,
     })
   }
@@ -301,6 +303,11 @@ function commit(groups: PlacedGroup[]): void {
   for (const group of previousGroups) remembered.set(group.id, group.displayIndex)
   placed.value = groups
   measureItems.value = []
+}
+
+function clampMarkerY(y: number, axisHeight: number, radius: number): number {
+  const pad = radius + 2
+  return Math.min(axisHeight + pad, Math.max(-pad, y))
 }
 
 function markerStyle(id: string) {

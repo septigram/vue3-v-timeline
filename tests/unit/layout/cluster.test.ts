@@ -89,6 +89,9 @@ describe('UT-VIRT-01', () => {
     expect(inTimeWindow(301, 301, 100, 200)).toBe(false)
     expect(inTimeWindow(-1, -1, 100, 200)).toBe(false)
     expect(inTimeWindow(50, 250, 100, 200)).toBe(true)
+    expect(inTimeWindow(-100, 400, 100, 200)).toBe(true)
+    expect(inTimeWindow(-100, -1, 100, 200)).toBe(false)
+    expect(inTimeWindow(301, 500, 100, 200)).toBe(false)
     const viewport = { x: 0, y: 0, width: 100, height: 100 }
     expect(boxesIntersect({ x: 90, y: 90, width: 20, height: 20 }, viewport)).toBe(true)
     expect(boxesIntersect({ x: 101, y: 0, width: 10, height: 10 }, viewport)).toBe(false)
