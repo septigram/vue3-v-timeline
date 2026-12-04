@@ -28,8 +28,8 @@ export type ScaleUnit =
 
 export interface TimelineEvent {
   id: string
-  start: TimeInput
-  end: TimeInput
+  start: TimeInput | null
+  end: TimeInput | null
   granularity: Granularity
   type: string
 }
@@ -68,6 +68,10 @@ export interface TimelineInvalid {
 export interface VTimelineExposed {
   showRange(start: TimeInput, end: TimeInput): void
   setTimezone(timeZone: string): void
+  setSelection(events: TimelineEvent[]): void
+  getSelection(): TimelineEvent[]
+  getTimelineEvents(): TimelineEvent[]
+  scrollTo(event: TimelineEvent, delay?: number): void
 }
 
 export type TimelineErrorCode =

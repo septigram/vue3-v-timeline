@@ -21,12 +21,17 @@ describe('marker shape', () => {
 })
 
 describe('marker overlap', () => {
-  it('重なる順に半径の 1/n だけ右へずらし、半径を超える順位は描かない', () => {
+  it('重なる順に直径の 1/n だけ右へずらし、直径を超える順位も描く', () => {
     const markers = [0, 1, 2, 3, 4, 5, 6].map((order) => draft(String(order), 10, 6, 100, order))
     const placed = placeMarkerOffsets(markers)
-    expect(placed.map((marker) => marker.offset)).toEqual([0, 3, 2, 1.5, 1.2, 1, 6 / 7])
-    expect(placed.map((marker) => marker.draw)).toEqual([true, true, true, true, true, true, false])
+    expect(placed.map((marker) => marker.offset)).toEqual([0, 6, 4, 3, 2.4, 2, 12 / 7])
+    expect(placed.every((marker) => marker.draw)).toBe(true)
     expect(placed[6].rank).toBe(7)
+    const dense = Array.from({ length: 13 }, (_, order) => draft(String(order), 10, 6, 100, order))
+    const densePlaced = placeMarkerOffsets(dense)
+    expect(densePlaced[12].rank).toBe(13)
+    expect(densePlaced[12].offset).toBe(12 / 13)
+    expect(densePlaced.every((marker) => marker.draw)).toBe(true)
   })
 
   it('縦に離れたマーカーはそれぞれ 1 件目として軸上に残る', () => {
@@ -43,7 +48,7 @@ describe('marker overlap', () => {
       draft('earlier', 10, 6, 100, 0),
     ])
     expect(placed.find((marker) => marker.id === 'earlier')?.rank).toBe(1)
-    expect(placed.find((marker) => marker.id === 'later')?.offset).toBe(3)
+    expect(placed.find((marker) => marker.id === 'later')?.offset).toBe(6)
   })
 
   it('直接重ならないマーカーは、期間マーカーや隣を介しても消えない', () => {

@@ -19,6 +19,9 @@ import {
 } from './data/hideyoshi'
 
 const direction = ref<Direction>('older-top')
+const multiline = ref(false)
+const selectable = ref(false)
+const selectedTitles = ref<string[]>([])
 const frameWidth = ref(800)
 const timezoneInput = ref('Asia/Tokyo')
 const rangeStart = ref(initialRange.start)
@@ -68,6 +71,10 @@ function onClick(event: TimelineEvent): void {
   message.value = chronicle(event).title
 }
 
+function onSelect(chosen: TimelineEvent[]): void {
+  selectedTitles.value = chosen.map((event) => chronicle(event).title)
+}
+
 onMounted(() => {
   applyZone()
   applyRange()
@@ -91,6 +98,15 @@ onMounted(() => {
           <option value="older-bottom">下が古い</option>
         </select>
       </label>
+      <label class="row">
+        <input v-model="multiline" type="checkbox" />
+        複数軸
+      </label>
+      <label class="row">
+        <input v-model="selectable" type="checkbox" />
+        選択
+      </label>
+      <p class="selection">選択中: {{ selectedTitles.join('、') || 'なし' }}</p>
       <label class="row">
         タイムゾーン
         <input v-model="timezoneInput" type="text" spellcheck="false" />
@@ -132,9 +148,12 @@ onMounted(() => {
         ref="timeline"
         :events="events"
         :direction="direction"
+        :multiline="multiline"
+        :selectable="selectable"
         :marker-styles="markerStyles"
         @invalid="onInvalid"
         @click="onClick"
+        @select="onSelect"
       >
         <template #default="{ event, formattedStart, formattedEnd, displayIndex, total }">
           <article class="card">
@@ -198,8 +217,13 @@ button {
   font: inherit;
 }
 
-input {
+input[type='text'] {
   min-width: 16em;
+}
+
+.selection {
+  margin: 0;
+  font-size: 12px;
 }
 
 .legend {

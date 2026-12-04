@@ -29,12 +29,23 @@ export interface Box {
 }
 
 export function inTimeWindow(startMs: number, endMs: number, rangeStart: number, rangeEnd: number): boolean {
-  const span = rangeEnd - rangeStart
-  const windowStart = rangeStart - span
-  const windowEnd = rangeEnd + span
   const eventStart = Math.min(startMs, endMs)
   const eventEnd = Math.max(startMs, endMs)
-  return eventStart <= windowEnd && eventEnd >= windowStart
+  return eventStart <= rangeEnd && eventEnd >= rangeStart
+}
+
+export function markerIntersectsAxis(
+  startMs: number,
+  endMs: number,
+  yOf: (ms: number) => number,
+  radius: number,
+  axisHeight: number,
+): boolean {
+  const startY = yOf(startMs)
+  const endY = yOf(endMs)
+  const top = Math.min(startY, endY) - radius
+  const bottom = Math.max(startY, endY) + radius
+  return bottom >= -1e-6 && top <= axisHeight + 1e-6
 }
 
 export function boxesIntersect(left: Box, right: Box): boolean {
@@ -79,26 +90,39 @@ export function resolveDisplayIndex(
   return index
 }
 
+export function takeGroup(
+  sorted: readonly ClusterEvent[],
+  start: number,
+  yOf: (startMs: number) => number,
+  height: number,
+): { members: ClusterEvent[]; next: number } {
+  const leader = sorted[start]
+  const top = yOf(leader.startMs)
+  const bottom = top + Math.max(0, height)
+  const members = [leader]
+  let next = start + 1
+  while (next < sorted.length) {
+    const y = yOf(sorted[next].startMs)
+    if (y < top - 1e-6 || y > bottom + 1e-6) break
+    members.push(sorted[next])
+    next += 1
+  }
+  return { members, next }
+}
+
 export function formGroups(
   events: readonly ClusterEvent[],
   yOf: (startMs: number) => number,
+  heightOf: (event: ClusterEvent) => number,
 ): ClusterEvent[][] {
   const sorted = [...events].sort((left, right) => left.startMs - right.startMs || left.index - right.index)
   const groups: ClusterEvent[][] = []
-  let current: ClusterEvent[] = []
-  let lastY = 0
-  for (const event of sorted) {
-    const y = yOf(event.startMs)
-    if (current.length === 0 || Math.abs(y - lastY) < 48) {
-      current.push(event)
-      lastY = y
-    } else {
-      groups.push(current)
-      current = [event]
-      lastY = y
-    }
+  let index = 0
+  while (index < sorted.length) {
+    const step = takeGroup(sorted, index, yOf, heightOf(sorted[index]))
+    groups.push(step.members)
+    index = step.next
   }
-  if (current.length > 0) groups.push(current)
   return groups
 }
 
@@ -109,7 +133,7 @@ export function layoutGroups(
   axisHeight: number,
   resolveIndex: (memberIds: readonly string[]) => number,
 ): PlacedGroup[] {
-  let buckets = formGroups(events, yOf)
+  let buckets = formGroups(events, yOf, heightOf)
   const initialCount = buckets.length
   for (let attempt = 0; attempt <= initialCount; attempt += 1) {
     const step = layoutOnce(buckets, yOf, heightOf, axisHeight, resolveIndex)
@@ -134,41 +158,37 @@ export function layoutOnce(
   })
   const placed: PlacedGroup[] = []
   const occupied: { top: number; height: number; desired: number }[] = []
-  let failed = -1
+  const only = drafts.length === 1
   for (let index = 0; index < drafts.length; index += 1) {
     const draft = drafts[index]
     const desired = yOf(draft.selected.startMs)
-    const top = placeTop(desired, draft.height, axisHeight, occupied, drafts.length === 1)
-    if (top == null) {
-      failed = index
-      break
-    }
+    const top = placeTop(desired, draft.height, axisHeight, occupied, only)
+    if (top == null) return mergeAt(buckets, index)
     occupied.push({ top, height: draft.height, desired })
-    placed.push({
-      id: groupIdOf(draft.members),
-      members: draft.members,
-      displayIndex: draft.displayIndex,
-      top,
-      height: draft.height,
-      selected: draft.selected,
-    })
+    placed.push(placedGroup(draft, top))
   }
-  if (failed < 0) return { kind: 'done', placed }
-  if (buckets.length === 1) {
-    const draft = drafts[0]
-    return {
-      kind: 'done',
-      placed: [{
-        id: groupIdOf(draft.members),
-        members: draft.members,
-        displayIndex: draft.displayIndex,
-        top: 0,
-        height: draft.height,
-        selected: draft.selected,
-      }],
-    }
+  return { kind: 'done', placed }
+}
+
+function placedGroup(
+  draft: { members: ClusterEvent[]; displayIndex: number; selected: ClusterEvent; height: number },
+  top: number,
+): PlacedGroup {
+  return {
+    id: groupIdOf(draft.members),
+    members: draft.members,
+    displayIndex: draft.displayIndex,
+    top,
+    height: draft.height,
+    selected: draft.selected,
   }
-  if (failed === 0) {
+}
+
+function mergeAt(
+  buckets: ClusterEvent[][],
+  failed: number,
+): { kind: 'merge'; buckets: ClusterEvent[][] } {
+  if (failed <= 0) {
     return { kind: 'merge', buckets: [mergeMembers(buckets[0], buckets[1]), ...buckets.slice(2)] }
   }
   return {
@@ -201,14 +221,13 @@ function placeTop(
     if (placed.length === 0 && only) return 0
     return null
   }
-  const previous = placed.length > 0 ? placed[placed.length - 1] : null
   let minTop = 0
   let maxTop = axisHeight - height
-  if (previous) {
-    if (desired >= previous.desired - 1e-6) {
-      minTop = Math.max(minTop, previous.top + previous.height + 8)
+  for (const slot of placed) {
+    if (desired >= slot.desired - 1e-6) {
+      minTop = Math.max(minTop, slot.top + slot.height + 8)
     } else {
-      maxTop = Math.min(maxTop, previous.top - 8 - height)
+      maxTop = Math.min(maxTop, slot.top - 8 - height)
     }
   }
   if (minTop > maxTop + 1e-6) return null
@@ -250,4 +269,78 @@ function separated(
     return false
   }
   return true
+}
+
+export function spillBounds(
+  group: PlacedGroup,
+  placed: readonly PlacedGroup[],
+  axisHeight: number,
+): { cursor: number; limit: number } | null {
+  if (group.members.length < 2) return null
+  const bottom = group.top + group.height
+  let obstacle = axisHeight
+  for (const other of placed) {
+    if (other === group) continue
+    if (other.top >= bottom - 1e-6 && other.top < obstacle) obstacle = other.top
+  }
+  if (obstacle - bottom < 48 - 1e-6) return null
+  const limit = Math.abs(obstacle - axisHeight) <= 1e-6 ? axisHeight : obstacle - 8
+  return { cursor: bottom + 8, limit }
+}
+
+export function spillOverlaps(
+  placed: readonly PlacedGroup[],
+  heightOf: (event: ClusterEvent) => number,
+  axisHeight: number,
+): PlacedGroup[] {
+  const result: PlacedGroup[] = []
+  const ordered = [...placed].sort((left, right) => left.top - right.top || left.selected.startMs - right.selected.startMs)
+  for (const group of ordered) {
+    const bounds = spillBounds(group, placed, axisHeight)
+    if (bounds == null) {
+      result.push(group)
+      continue
+    }
+    const kept: ClusterEvent[] = []
+    const added: PlacedGroup[] = []
+    let cursor = bounds.cursor
+    let blocked = false
+    for (const member of group.members) {
+      if (member.id === group.selected.id) continue
+      if (blocked) {
+        kept.push(member)
+        continue
+      }
+      const height = heightOf(member)
+      if (height > 0 && cursor + height <= bounds.limit + 1e-6) {
+        added.push({
+          id: groupIdOf([member]),
+          members: [member],
+          displayIndex: 1,
+          top: cursor,
+          height,
+          selected: member,
+        })
+        cursor += height + 8
+      } else {
+        blocked = true
+        kept.push(member)
+      }
+    }
+    if (added.length === 0) {
+      result.push(group)
+      continue
+    }
+    const members = [group.selected, ...kept].sort((left, right) => left.startMs - right.startMs || left.index - right.index)
+    const displayIndex = Math.max(1, members.findIndex((member) => member.id === group.selected.id) + 1)
+    result.push({
+      ...group,
+      id: groupIdOf(members),
+      members,
+      displayIndex,
+      selected: members[displayIndex - 1],
+    })
+    result.push(...added)
+  }
+  return result
 }

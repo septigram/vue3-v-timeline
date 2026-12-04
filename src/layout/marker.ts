@@ -44,8 +44,8 @@ export function placeMarkerOffsets(markers: readonly MarkerDraft[]): MarkerPlace
     placed.set(marker.id, {
       id: marker.id,
       rank,
-      offset: rank === 1 ? 0 : marker.radius / rank,
-      draw: rank <= marker.radius,
+      offset: rank === 1 ? 0 : (marker.radius * 2) / rank,
+      draw: true,
     })
     tree.add(axis.rankOf(marker.spanTop), axis.rankOf(marker.spanBottom))
   }

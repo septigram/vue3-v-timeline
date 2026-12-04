@@ -5,10 +5,11 @@ import {
   EC07_MIN,
   EventTimeline,
   interpretEvents,
+  parseRange,
   parseTimeInput,
 } from '../../../src/time/parse'
 import { formatEventTime } from '../../../src/time/format'
-import type { TimelineEvent } from '../../../src/types'
+import { TimelineError, type TimelineEvent } from '../../../src/types'
 
 const TOKYO = 'Asia/Tokyo'
 const NEW_YORK = 'America/New_York'
@@ -123,5 +124,120 @@ describe('UT-TIME-06', () => {
     ], TOKYO)
     expect(order.valid).toHaveLength(0)
     expect(order.invalid[0].reason).toBe('order')
+  })
+})
+
+describe('UT-TIME-07', () => {
+  const NOW = Date.parse('2026-12-03T12:00:00.000Z')
+  const DAY_START = Date.parse('2026-12-02T15:00:00.000Z')
+  const DAY_END = Date.parse('2026-12-03T15:00:00.000Z')
+
+  function at(id: string, start: TimelineEvent['start'], end: TimelineEvent['end'], granularity: TimelineEvent['granularity']): TimelineEvent {
+    return { id, start, end, granularity, type: 'note' }
+  }
+
+  function one(item: TimelineEvent, timeZone = TOKYO, now = NOW) {
+    const result = interpretEvents([item], timeZone, now)
+    expect(result.invalid).toEqual([])
+    expect(result.valid).toHaveLength(1)
+    return result.valid[0]
+  }
+
+  it('null の端を粒度の現在単位へ解決し、入力は書き換えず、単位とタイムゾーンで引き直す', () => {
+    expect(one(at('year', null, null, 'year'))).toMatchObject({
+      startMs: Date.parse('2025-12-31T15:00:00.000Z'),
+      endMs: Date.parse('2026-12-31T15:00:00.000Z'),
+    })
+    expect(one(at('month', null, null, 'month'))).toMatchObject({
+      startMs: Date.parse('2026-11-30T15:00:00.000Z'),
+      endMs: Date.parse('2026-12-31T15:00:00.000Z'),
+    })
+    expect(one(at('day', null, null, 'day'))).toMatchObject({ startMs: DAY_START, endMs: DAY_END })
+    expect(one(at('hour', null, null, 'hour'))).toMatchObject({
+      startMs: NOW,
+      endMs: Date.parse('2026-12-03T13:00:00.000Z'),
+    })
+    expect(one(at('minute', null, null, 'minute'))).toMatchObject({
+      startMs: NOW,
+      endMs: Date.parse('2026-12-03T12:01:00.000Z'),
+    })
+    expect(one(at('second', null, null, 'second'))).toMatchObject({
+      startMs: NOW,
+      endMs: NOW + 1000,
+    })
+
+    const past = one(at('past', Date.parse('2026-12-01T00:00:00.000Z'), null, 'day'))
+    expect(past.startMs).toBe(Date.parse('2026-12-01T00:00:00.000Z'))
+    expect(past.endMs).toBe(DAY_END)
+    expect(one(at('future', Date.parse('2026-12-10T03:00:00.000Z'), null, 'day'))).toMatchObject({
+      startMs: Date.parse('2026-12-09T15:00:00.000Z'),
+      endMs: Date.parse('2026-12-10T15:00:00.000Z'),
+    })
+    expect(one(at('now-start', NOW, null, 'day'))).toMatchObject({ startMs: DAY_START, endMs: DAY_END })
+    expect(one(at('future-end', null, Date.parse('2026-12-20T03:00:00.000Z'), 'day'))).toMatchObject({
+      startMs: DAY_START,
+      endMs: Date.parse('2026-12-20T03:00:00.000Z'),
+    })
+    expect(one(at('past-end', null, Date.parse('2026-11-01T02:30:00.000Z'), 'day'))).toMatchObject({
+      startMs: Date.parse('2026-10-31T15:00:00.000Z'),
+      endMs: Date.parse('2026-11-01T15:00:00.000Z'),
+    })
+    expect(one(at('now-end', null, NOW, 'day'))).toMatchObject({ startMs: DAY_START, endMs: DAY_END })
+
+    const open = at('open', null, null, 'day')
+    const kept = at('kept', Date.parse('2026-12-01T00:00:00.000Z'), null, 'day')
+    const timeline = new EventTimeline(TOKYO)
+    timeline.replace([open, kept], NOW)
+    expect(open.start).toBeNull()
+    expect(open.end).toBeNull()
+    expect(kept.start).toBe(Date.parse('2026-12-01T00:00:00.000Z'))
+    expect(timeline.valid[0].event).toBe(open)
+    expect(timeline.nextWake(NOW)).toBe(DAY_END)
+
+    const rolled = Date.parse('2026-12-03T15:00:00.000Z')
+    expect(timeline.refresh(rolled)).toBe(true)
+    expect(timeline.valid.find((item) => item.event.id === 'open')).toMatchObject({
+      startMs: rolled,
+      endMs: Date.parse('2026-12-04T15:00:00.000Z'),
+    })
+    expect(timeline.valid.find((item) => item.event.id === 'kept')).toMatchObject({
+      startMs: Date.parse('2026-12-01T00:00:00.000Z'),
+      endMs: Date.parse('2026-12-04T15:00:00.000Z'),
+    })
+    timeline.changeTimeZone('UTC', rolled)
+    expect(timeline.valid.find((item) => item.event.id === 'kept')).toMatchObject({
+      startMs: Date.parse('2026-12-01T00:00:00.000Z'),
+      endMs: Date.parse('2026-12-04T00:00:00.000Z'),
+    })
+    expect(timeline.valid.find((item) => item.event.id === 'open')).toMatchObject({
+      startMs: Date.parse('2026-12-03T00:00:00.000Z'),
+      endMs: Date.parse('2026-12-04T00:00:00.000Z'),
+    })
+
+    const far = interpretEvents(
+      [at('far', null, null, 'year')],
+      'UTC',
+      Date.parse('9999-06-01T00:00:00.000Z'),
+    )
+    expect(far.valid).toEqual([])
+    expect(far.invalid.map((item) => item.reason)).toEqual(['range'])
+
+    const missing = { id: 'missing', end: null, granularity: 'day', type: 'note' } as TimelineEvent
+    expect(interpretEvents([missing], TOKYO, NOW).invalid[0].reason).toBe('parse')
+    expect(interpretEvents([at('blank', '', null, 'day')], TOKYO, NOW).invalid[0].reason).toBe('parse')
+    expect(interpretEvents([at('bad', 'bad', null, 'day')], TOKYO, NOW).invalid[0].reason).toBe('parse')
+    expect(interpretEvents(
+      [at('gap', '2026-03-08 02:30', null, 'day')],
+      NEW_YORK,
+      NOW,
+    ).invalid[0].reason).toBe('gap')
+
+    expect(() => parseRange(null as unknown as number, NOW, 'UTC')).toThrow(TimelineError)
+    try {
+      parseRange(null as unknown as number, NOW, 'UTC')
+    } catch (error) {
+      expect(error).toBeInstanceOf(TimelineError)
+      expect((error as TimelineError).code).toBe('parse')
+    }
   })
 })

@@ -5,9 +5,12 @@ import {
   formGroups,
   inTimeWindow,
   layoutGroups,
+  markerIntersectsAxis,
   nextDisplayIndex,
   resolveDisplayIndex,
+  spillOverlaps,
   type ClusterEvent,
+  type PlacedGroup,
 } from '../../../src/layout/cluster'
 
 function at(id: string, startMs: number, endMs = startMs, index = 0): ClusterEvent {
@@ -15,14 +18,17 @@ function at(id: string, startMs: number, endMs = startMs, index = 0): ClusterEve
 }
 
 describe('UT-CLUSTER-01', () => {
-  it('48px 未満を同一群にし、収まらない群を併合し、巨大スロットは上端 0 に置く', () => {
+  it('先頭の枠の下端より下は次の群にし、収まらない群を併合し、巨大スロットは上端 0 に置く', () => {
     const yOf = (ms: number) => ms
-    expect(formGroups([at('a', 0), at('b', 47)], yOf)).toHaveLength(1)
-    expect(formGroups([at('a', 0), at('b', 48)], yOf)).toHaveLength(2)
+    const height = (event: ClusterEvent) => event.id === 'tall' ? 80 : 36
+    expect(formGroups([at('a', 0), at('b', 36)], yOf, () => 36).map((group) => group.map((member) => member.id))).toEqual([['a', 'b']])
+    expect(formGroups([at('a', 0), at('b', 37)], yOf, () => 36)).toHaveLength(2)
+    expect(formGroups([at('a', 0), at('b', 30), at('c', 70)], yOf, () => 36).map((group) => group.map((member) => member.id))).toEqual([['a', 'b'], ['c']])
     expect(formGroups([
       at('a', 0, 100),
       at('b', 200, 210),
-    ], yOf)).toHaveLength(2)
+    ], yOf, height)).toHaveLength(2)
+    expect(formGroups([at('tall', 0), at('b', 50)], yOf, height)).toHaveLength(1)
 
     const mergedBack = layoutGroups(
       [at('a', 0), at('b', 80)],
@@ -50,7 +56,7 @@ describe('UT-CLUSTER-01', () => {
     expect(huge[0].top).toBe(0)
 
     const keptBelow = layoutGroups(
-      [at('a', 100), at('b', 148)],
+      [at('a', 100), at('b', 226)],
       yOf,
       (event) => event.id === 'a' ? 120 : 20,
       400,
@@ -83,23 +89,75 @@ describe('UT-CLUSTER-02', () => {
 })
 
 describe('UT-VIRT-01', () => {
-  it('時間窓の端を含め、交差しない矩形は描画対象から外し、全件数は窓内の群で数える', () => {
-    expect(inTimeWindow(0, 0, 100, 200)).toBe(true)
-    expect(inTimeWindow(300, 300, 100, 200)).toBe(true)
-    expect(inTimeWindow(301, 301, 100, 200)).toBe(false)
-    expect(inTimeWindow(-1, -1, 100, 200)).toBe(false)
+  it('時間窓は表示範囲と一致し、マーカーの一部が軸に掛かるイベントだけを候補にする', () => {
+    expect(inTimeWindow(100, 100, 100, 200)).toBe(true)
+    expect(inTimeWindow(200, 200, 100, 200)).toBe(true)
+    expect(inTimeWindow(0, 0, 100, 200)).toBe(false)
+    expect(inTimeWindow(300, 300, 100, 200)).toBe(false)
     expect(inTimeWindow(50, 250, 100, 200)).toBe(true)
     expect(inTimeWindow(-100, 400, 100, 200)).toBe(true)
-    expect(inTimeWindow(-100, -1, 100, 200)).toBe(false)
-    expect(inTimeWindow(301, 500, 100, 200)).toBe(false)
+    expect(inTimeWindow(-100, 99, 100, 200)).toBe(false)
+    expect(inTimeWindow(201, 500, 100, 200)).toBe(false)
+    const yOf = (ms: number) => ms
+    const radius = 6
+    const height = 100
+    expect(markerIntersectsAxis(-7, -7, yOf, radius, height)).toBe(false)
+    expect(markerIntersectsAxis(-6, -6, yOf, radius, height)).toBe(true)
+    expect(markerIntersectsAxis(106, 106, yOf, radius, height)).toBe(true)
+    expect(markerIntersectsAxis(107, 107, yOf, radius, height)).toBe(false)
+    expect(markerIntersectsAxis(-100, 400, yOf, radius, height)).toBe(true)
+    expect(markerIntersectsAxis(-80, -7, yOf, radius, height)).toBe(false)
     const viewport = { x: 0, y: 0, width: 100, height: 100 }
     expect(boxesIntersect({ x: 90, y: 90, width: 20, height: 20 }, viewport)).toBe(true)
     expect(boxesIntersect({ x: 101, y: 0, width: 10, height: 10 }, viewport)).toBe(false)
-    const windowed = [at('in', 100), at('near', 110), at('edge', 300), at('out', 301)].filter((event) =>
-      inTimeWindow(event.startMs, event.endMs, 100, 200))
-    const groups = formGroups(windowed, () => 0)
-    expect(windowed.map((event) => event.id)).toEqual(['in', 'near', 'edge'])
-    expect(groups).toHaveLength(1)
-    expect(groups[0]).toHaveLength(3)
+    const visible = [at('peek', -6), at('in', 40), at('cross', -100, 400), at('out', -80)].filter((event) =>
+      markerIntersectsAxis(event.startMs, event.endMs, yOf, radius, height))
+    const groups = formGroups(visible, yOf, () => 50)
+    expect(visible.map((event) => event.id)).toEqual(['peek', 'in', 'cross'])
+    expect(groups).toHaveLength(2)
+    expect(groups[0].map((event) => event.id)).toEqual(['cross'])
+    expect(groups[1].map((event) => event.id)).toEqual(['peek', 'in'])
+  })
+})
+
+describe('UT-CLUSTER-03', () => {
+  function placed(
+    id: string,
+    top: number,
+    height: number,
+    members: ClusterEvent[],
+    selected = members[0],
+  ): PlacedGroup {
+    return {
+      id,
+      members,
+      displayIndex: members.findIndex((member) => member.id === selected.id) + 1,
+      top,
+      height,
+      selected,
+    }
+  }
+
+  it('枠の下の空きが 48px 以上のとき、選択中以外を空きへ置き、入らないものは群に残す', () => {
+    const head = placed('abcd', 100, 40, [at('a', 0), at('b', 1), at('c', 2), at('d', 3)])
+    const next = placed('z', 300, 20, [at('z', 200)])
+    const heights = new Map([['b', 36], ['c', 36], ['d', 80]])
+    const spilled = spillOverlaps(
+      [head, next],
+      (event) => heights.get(event.id) ?? 0,
+      400,
+    )
+    const source = spilled.find((group) => group.members.some((member) => member.id === 'a'))
+    expect(source?.members.map((member) => member.id)).toEqual(['a', 'd'])
+    expect(source?.top).toBe(100)
+    expect(spilled.filter((group) => group.members.length === 1).map((group) => [group.selected.id, group.top])).toEqual([
+      ['b', 148],
+      ['c', 192],
+      ['z', 300],
+    ])
+
+    const tight = spillOverlaps([head], (event) => 36, 180)
+    expect(tight).toHaveLength(1)
+    expect(tight[0].members).toHaveLength(4)
   })
 })

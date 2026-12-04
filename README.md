@@ -1,6 +1,6 @@
 # vue3-v-timeline
 
-縦方向の時間軸にイベントを置く Vue 3 コンポーネントです。
+縦方向の時間軸にイベントを置く Vue 3 コンポーネントです。組み込み方は [利用者マニュアル](docs/user-manual.md) にあります。
 
 ![image](https://github.com/septigram/vue3-v-timeline/blob/main/docs/images/vue3-v-timeline.png?raw=true)
 
@@ -59,7 +59,7 @@ const events = ref<TimelineEvent[]>([
 | `direction` | `'older-top' \| 'older-bottom'` | `'older-top'` | 上が古いか、下が古いか |
 | `markerStyles` | `Record<string, MarkerStyle>` | `{}` | `type` ごとのマーカー寸法、線種、色 |
 
-`TimelineEvent` は `id`、`start`、`end`、`granularity`、`type` を持ちます。`granularity` は `year`、`month`、`day`、`hour`、`minute`、`second` です。開始と終了が同じイベントは点、異なるイベントは期間です。
+`TimelineEvent` は `id`、`start`、`end`、`granularity`、`type` を持ちます。`granularity` は `year`、`month`、`day`、`hour`、`minute`、`second` です。開始と終了が同じイベントは点、異なるイベントは期間です。`start` と `end` は `null` にできます。両方 `null` のときは、その粒度で現在時刻が属する 1 単位です。終了だけが `null` で開始が現在より前のときは、その開始から現在の単位の終わりまでです。開始が現在以降のときは、開始が属する 1 単位です。開始だけが `null` で終了が現在より後のときは、現在の単位の始まりからその終了までです。終了が現在以前のときは、終了が属する 1 単位です。単位が変わると引き直します。欠落と空文字は不正です。
 
 不正なイベントは描かず、`invalid` を 1 件ずつ発火します。
 
@@ -116,7 +116,7 @@ function useUtc(): void {
 
 `showRange` は表示区間を指定します。解釈できない値、存在しない壁時計、終了が開始以前のときは `TimelineError` を投げ、表示中の区間は変えません。
 
-`setTimezone` はラベルと、タイムゾーンを持たない文字列の以後の解釈に使うゾーンを変えます。すでに解釈したイベントの絶対時刻は動きません。未知のタイムゾーンでは `TimelineError` を投げます。
+`setTimezone` はラベルを変えます。`null` でない端の絶対時刻は動きません。`null` の端は、新しいタイムゾーンの現在単位で引き直します。未知のタイムゾーンでは `TimelineError` を投げます。
 
 ## デモ
 

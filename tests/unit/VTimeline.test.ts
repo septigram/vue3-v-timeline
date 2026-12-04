@@ -1,8 +1,11 @@
 // Copyright 2026 STUDIO Septigram
-import { nextTick } from 'vue'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { h, nextTick } from 'vue'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { yToTime } from '../../src/layout/axis'
+import { panRange, zoomRange } from '../../src/interaction/panZoom'
 import VTimeline from '../../src/VTimeline.vue'
 import { TimelineError, type TimelineEvent, type VTimelineExposed } from '../../src/types'
 
@@ -47,6 +50,10 @@ function api(wrapper: VueWrapper): VTimelineExposed {
   return wrapper.vm as unknown as VTimelineExposed
 }
 
+function replaceProps(wrapper: VueWrapper, props: Record<string, unknown>): Promise<void> {
+  return wrapper.setProps(props as never)
+}
+
 function point(id: string, at: number, type = 'note'): TimelineEvent {
   return { id, start: at, end: at, granularity: 'second', type }
 }
@@ -65,15 +72,15 @@ describe('VTimeline DOM', () => {
     vi.unstubAllGlobals()
   })
 
-  it('UT-DOM-01 同一時刻 10000 件は開始マーカー 1 とスロット 1 になる', async () => {
+  it('UT-DOM-01 同一時刻 10000 件はマーカー全件を描き、下の空きに収まる枠だけ足す', async () => {
     const at = Date.parse('2026-06-15T00:00:00.000Z')
     const events = Array.from({ length: 10_000 }, (_, index) => point(String(index), at))
     const wrapper = mount(VTimeline, { props: { events }, slots: { default: '<span class="body" />' } })
     await settle()
     api(wrapper).showRange(at - 86_400_000, at + 86_400_000)
     await settle()
-    expect(wrapper.findAll('.v-timeline__marker')).toHaveLength(6)
-    expect(wrapper.findAll('.v-timeline__slot')).toHaveLength(1)
+    expect(wrapper.findAll('.v-timeline__marker')).toHaveLength(10_000)
+    expect(wrapper.findAll('.v-timeline__slot').length).toBeGreaterThan(1)
     expect(wrapper.find('.v-timeline__marker').attributes('data-role')).toBe('start')
   })
 
@@ -97,8 +104,8 @@ describe('VTimeline DOM', () => {
     const events = [
       point('point', start),
       { id: 'span', start: start + 12 * 3_600_000, end: start + 13 * 3_600_000, granularity: 'minute' as const, type: 'span' },
-      point('overlap', start + 24 * 3_600_000),
-      point('overlap-b', start + 24 * 3_600_000 + 60_000),
+      point('overlap', start + 2 * 86_400_000 - 2_000),
+      point('overlap-b', start + 2 * 86_400_000 - 1_000),
     ]
     const wrapper = mount(VTimeline, {
       props: { events },
@@ -157,6 +164,20 @@ describe('VTimeline DOM', () => {
     }
     expect(wrapper.get('[data-event-id="long"].v-timeline__marker').attributes('data-rank')).toBe('1')
     expect(wrapper.get('[data-event-id="b"].v-timeline__marker').attributes('data-rank')).toBe('2')
+    const peekMs = 6 * (end - start) / plotHeight
+    const edge = mount(VTimeline, {
+      props: {
+        events: [
+          point('cap', start - peekMs / 2),
+          point('clear', start - peekMs * 3),
+        ],
+      },
+    })
+    await settle()
+    api(edge).showRange(start, end)
+    await settle()
+    expect(edge.find('[data-event-id="cap"].v-timeline__marker').exists()).toBe(true)
+    expect(edge.find('[data-event-id="clear"].v-timeline__marker').exists()).toBe(false)
   })
 
   it('UT-DOM-04 不正なイベントは invalid を 1 回出し、有効なイベントは描く', async () => {
@@ -223,6 +244,26 @@ describe('VTimeline DOM', () => {
     expect(axis.style.gridRow).toBe('1')
     expect(buttons.map((button) => button.text())).toEqual(['ー', '▢', '＋'])
     expect(wrapper.get('.v-timeline__range').element.getAttribute('style')).toBeNull()
+    const bar = wrapper.get('.v-timeline__scrollbar')
+    const thumb = wrapper.get('.v-timeline__scrollbar-thumb')
+    expect(bar.attributes('role')).toBe('scrollbar')
+    expect(Number.parseFloat((thumb.element as HTMLElement).style.height)).toBe(plotHeight)
+    const day = 86_400_000
+    const origin = Date.parse('2020-01-01T00:00:00.000Z')
+    const ranged = mount(VTimeline, {
+      props: { events: [point('a', origin), point('b', origin + 10 * day)] },
+    })
+    await settle()
+    api(ranged).showRange(origin, origin + 2 * day)
+    await settle()
+    const rangedThumb = ranged.get('.v-timeline__scrollbar-thumb').element as HTMLElement
+    expect(Number.parseFloat(rangedThumb.style.height)).toBeGreaterThanOrEqual(24)
+    expect(Number.parseFloat(rangedThumb.style.height)).toBeLessThan(plotHeight)
+    const earlyTop = Number.parseFloat(rangedThumb.style.top)
+    expect(earlyTop).toBeGreaterThan(0)
+    api(ranged).showRange(origin + 8 * day, origin + 10 * day)
+    await settle()
+    expect(Number.parseFloat(rangedThumb.style.top)).toBeGreaterThan(earlyTop)
     rootWidth = 600
     observers.forEach((observer) => {
       const callback = (observer as unknown as { callback: ResizeObserverCallback }).callback
@@ -348,7 +389,11 @@ describe('VTimeline DOM', () => {
   it('UT-DOM-08 キーボードでは表示インデックスが変わらない', async () => {
     const at = Date.parse('2026-06-15T00:00:00.000Z')
     const wrapper = mount(VTimeline, {
-      props: { events: [point('a', at), point('b', at + 1000)] },
+      attachTo: document.body,
+      props: {
+        selectable: true,
+        events: [point('a', at + 86_400_000 - 2_000), point('b', at + 86_400_000 - 1_000)],
+      },
       slots: { default: '<span>{{ displayIndex }}/{{ total }}</span>' },
     })
     await settle()
@@ -358,8 +403,14 @@ describe('VTimeline DOM', () => {
     const hit = wrapper.get('[data-role="start"].v-timeline__hit')
     await hit.trigger('keydown', { key: 'Enter' })
     await hit.trigger('keydown', { key: ' ' })
+    const root = wrapper.get('.v-timeline')
+    ;(root.element as HTMLElement).focus()
+    await root.trigger('keydown', { key: 'Tab' })
+    await root.trigger('keydown', { key: 'Enter' })
+    await root.trigger('keydown', { key: ' ' })
     await settle()
     expect(wrapper.find('.v-timeline__index').text()).toBe(before)
+    expect(api(wrapper).getSelection()).toHaveLength(1)
   })
 
   it('UT-DOM-09 接続線はマーカーとスロットを結び、両端同士は結ばない', async () => {
@@ -419,8 +470,8 @@ describe('VTimeline DOM', () => {
   it('UT-DOM-12 マーカーとスロットのクリックは入力されたイベントを渡す', async () => {
     const at = Date.parse('2026-06-15T00:00:00.000Z')
     const single = point('point', at)
-    const first = point('overlap', at + 86_400_000)
-    const second = point('overlap-b', at + 86_400_000 + 60_000)
+    const first = point('overlap', at + 2 * 86_400_000 - 2_000)
+    const second = point('overlap-b', at + 2 * 86_400_000 - 1_000)
     const wrapper = mount(VTimeline, {
       props: { events: [single, first, second] },
       slots: { default: '<span>{{ event.id }}</span>' },
@@ -442,5 +493,446 @@ describe('VTimeline DOM', () => {
     expect(clicks?.[0]?.[0]).toBe(single)
     expect(clicks?.[1]?.[0]).toBe(single)
     expect(clicks?.[2]?.[0]).toBe(first)
+  })
+
+  it('UT-DOM-13 ホバーはクラスで薄い水色へ 180ms で変わる', () => {
+    const source = readFileSync(resolve(process.cwd(), 'src/VTimeline.vue'), 'utf8')
+    const css = source.slice(source.indexOf('<style scoped>'))
+    const button = css.match(/\.v-timeline__range button:hover[^{]*\{[^}]*\}/)?.[0] ?? ''
+    const slot = css.match(/\.v-timeline__event\.v-timeline__hovered[^{]*\{[^}]*\}/)?.[0] ?? ''
+    const marker = css.match(/\.v-timeline__marker\.v-timeline__hovered[^{]*\{[^}]*\}/)?.[0] ?? ''
+    const focused = css.match(/\.v-timeline__marker\.v-timeline__focused[\s\S]*?\}/)?.[0] ?? ''
+    expect(button).toContain('#e0f2fe')
+    expect(button).toContain('#7dd3fc')
+    expect(css).not.toContain('.v-timeline__range.v-timeline__hovered')
+    expect(slot).toContain('#e0f2fe')
+    expect(slot).toContain('#7dd3fc')
+    expect(marker).toContain('fill: #e0f2fe')
+    expect(marker).not.toContain('stroke')
+    expect(focused).toContain('stroke: blue')
+    expect(css).toContain('border-color: blue')
+    expect(css).toContain('180ms ease')
+    expect(css).not.toContain('.v-timeline__slot:hover')
+    expect(css).not.toContain('.v-timeline__pin:hover')
+  })
+
+  it('UT-TIME-07 単位が変わっても表示範囲は動かず、解決後の時刻をスロットへ渡す', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.parse('2026-12-03T12:00:00.000Z'))
+    const open: TimelineEvent = { id: 'open', start: null, end: null, granularity: 'day', type: 'note' }
+    const wrapper = mount(VTimeline, {
+      props: { events: [open] },
+      slots: {
+        default: (props: { formattedStart: string; formattedEnd: string }) =>
+          h('span', { class: 'open' }, `${props.formattedStart}|${props.formattedEnd}`),
+      },
+    })
+    try {
+      await settle()
+      api(wrapper).setTimezone('Asia/Tokyo')
+      const start = Date.parse('2026-12-02T15:00:00.000Z')
+      const end = Date.parse('2026-12-05T15:00:00.000Z')
+      api(wrapper).showRange(start, end)
+      await settle()
+      expect(wrapper.attributes('data-start')).toBe(String(start))
+      expect(wrapper.attributes('data-end')).toBe(String(end))
+      expect(wrapper.get('.open').text()).toBe('2026-12-03|2026-12-04')
+      await vi.advanceTimersByTimeAsync(3 * 60 * 60 * 1000)
+      await settle()
+      expect(wrapper.attributes('data-start')).toBe(String(start))
+      expect(wrapper.attributes('data-end')).toBe(String(end))
+      expect(wrapper.get('.open').text()).toBe('2026-12-04|2026-12-05')
+      expect(open.start).toBeNull()
+      expect(open.end).toBeNull()
+      expect(() => api(wrapper).showRange(null as unknown as number, end)).toThrow(TimelineError)
+      expect(wrapper.attributes('data-start')).toBe(String(start))
+      expect(wrapper.attributes('data-end')).toBe(String(end))
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('UT-DOM-14 選択は selectable のときだけ変わり、画面内の非表示を表示中にする', async () => {
+    const at = Date.parse('2026-06-15T12:00:00.000Z')
+    const first = point('first', at)
+    const second = point('second', at + 1)
+    const later = point('later', at - 10 * 86_400_000)
+    const outside = point('outside', at - 100 * 86_400_000)
+    const events = [first, second, later, outside]
+    const wrapper = mount(VTimeline, {
+      props: { events, selectable: false },
+      slots: { default: '<span>{{ event.id }}</span>' },
+    })
+    await settle()
+    api(wrapper).showRange(at - 30 * 86_400_000, at + 60_000)
+    await settle()
+    expect(wrapper.find('[data-event-id="outside"].v-timeline__slot').exists()).toBe(false)
+    expect(wrapper.find('[data-event-id="second"].v-timeline__slot').exists()).toBe(false)
+    expect(wrapper.find('[data-event-id="first"].v-timeline__slot').exists()).toBe(true)
+    const keptStart = wrapper.attributes('data-start')
+    await wrapper.get('.v-timeline__slot').trigger('click')
+    expect(() => api(wrapper).setSelection([])).not.toThrow()
+    expect(api(wrapper).getSelection()).toEqual([])
+    expect(wrapper.emitted('select')).toBeUndefined()
+    expect(api(wrapper).getTimelineEvents()).toBe(events)
+    await replaceProps(wrapper, { selectable: true })
+    api(wrapper).setSelection([second, first])
+    await settle()
+    expect(wrapper.find('[data-event-id="first"].v-timeline__slot').exists()).toBe(true)
+    expect(wrapper.find('[data-event-id="second"].v-timeline__slot').exists()).toBe(false)
+    api(wrapper).setSelection([])
+    api(wrapper).setSelection([first, second])
+    await settle()
+    expect(wrapper.find('[data-event-id="second"].v-timeline__slot').exists()).toBe(true)
+    expect(wrapper.find('[data-event-id="first"].v-timeline__slot').exists()).toBe(false)
+    const selected = wrapper.emitted('select')?.length ?? 0
+    api(wrapper).setSelection([second, first])
+    expect(wrapper.emitted('select')).toHaveLength(selected)
+    api(wrapper).setSelection([])
+    await settle()
+    expect(api(wrapper).getSelection()).toEqual([])
+    expect(wrapper.find('[data-event-id="second"].v-timeline__slot').exists()).toBe(true)
+    api(wrapper).setSelection([later, { id: 'missing', start: at, end: at, granularity: 'second', type: 'note' }])
+    expect(api(wrapper).getSelection()).toEqual([later])
+    api(wrapper).setSelection([outside])
+    await settle()
+    expect(wrapper.attributes('data-start')).toBe(keptStart)
+    expect(wrapper.find('[data-event-id="outside"].v-timeline__slot').exists()).toBe(false)
+    await replaceProps(wrapper, { events: [first, second, later] })
+    await settle()
+    expect(api(wrapper).getSelection()).toEqual([])
+    api(wrapper).setSelection([first])
+    await settle()
+    expect(wrapper.find('[data-event-id="first"].v-timeline__slot').exists()).toBe(true)
+    await wrapper.get('[data-event-id="later"].v-timeline__slot').trigger('click', { ctrlKey: true })
+    expect(api(wrapper).getSelection()).toEqual([first, later])
+    await wrapper.get('[data-event-id="later"].v-timeline__slot').trigger('click', { shiftKey: true })
+    expect(api(wrapper).getSelection().map((event) => event.id)).toEqual(['later'])
+    const beforeIndex = wrapper.find('.v-timeline__index').text()
+    await wrapper.get('[data-event-id="first"].v-timeline__hit').trigger('click')
+    await settle()
+    expect(wrapper.find('.v-timeline__index').text()).not.toBe(beforeIndex)
+    expect(wrapper.find('[data-event-id="second"].v-timeline__slot').exists()).toBe(true)
+    expect(api(wrapper).getSelection().map((event) => event.id)).toEqual(['second'])
+    const marked = wrapper.findAll('.v-timeline__event, .v-timeline__marker, .v-timeline__link')
+    for (const node of marked) {
+      expect(node.attributes('role')).toBeUndefined()
+      expect(Object.keys(node.attributes()).some((name) => name.startsWith('aria-'))).toBe(false)
+    }
+    await replaceProps(wrapper, { selectable: false })
+    api(wrapper).setSelection([])
+    expect(api(wrapper).getSelection().map((event) => event.id)).toEqual(['second'])
+  })
+
+  it('UT-DOM-19 マーカーのクリックは重なりと selectable で選択と表示を分ける', async () => {
+    const at = Date.parse('2026-06-15T12:00:00.000Z')
+    const alone = point('alone', at - 20 * 86_400_000)
+    const first = point('first', at)
+    const second = point('second', at + 1)
+    const wrapper = mount(VTimeline, {
+      props: { events: [alone, first, second], selectable: false },
+      slots: { default: '<span>{{ event.id }}</span>' },
+    })
+    await settle()
+    api(wrapper).showRange(at - 30 * 86_400_000, at + 60_000)
+    await settle()
+    expect(wrapper.find('[data-event-id="first"].v-timeline__slot').exists()).toBe(true)
+    expect(wrapper.find('[data-event-id="second"].v-timeline__slot').exists()).toBe(false)
+    await wrapper.get('[data-event-id="alone"].v-timeline__hit').trigger('click')
+    await settle()
+    expect(api(wrapper).getSelection()).toEqual([])
+    expect(wrapper.emitted('click')?.at(-1)?.[0]).toBe(alone)
+    expect(wrapper.find('[data-event-id="alone"].v-timeline__slot').exists()).toBe(true)
+    await wrapper.get('[data-event-id="second"].v-timeline__hit').trigger('click')
+    await settle()
+    expect(wrapper.find('[data-event-id="second"].v-timeline__slot').exists()).toBe(true)
+    expect(api(wrapper).getSelection()).toEqual([])
+    const shownSecond = wrapper.find('.v-timeline__index').text()
+    await wrapper.get('[data-event-id="second"].v-timeline__hit').trigger('click')
+    await settle()
+    expect(wrapper.find('.v-timeline__index').text()).not.toBe(shownSecond)
+    expect(wrapper.find('[data-event-id="first"].v-timeline__slot').exists()).toBe(true)
+    expect(api(wrapper).getSelection()).toEqual([])
+    await replaceProps(wrapper, { selectable: true })
+    await wrapper.get('[data-event-id="alone"].v-timeline__hit').trigger('click')
+    expect(api(wrapper).getSelection().map((event) => event.id)).toEqual(['alone'])
+    api(wrapper).setSelection([second])
+    await settle()
+    expect(wrapper.find('[data-event-id="second"].v-timeline__slot').exists()).toBe(true)
+    await wrapper.get('[data-event-id="first"].v-timeline__hit').trigger('click')
+    await settle()
+    expect(wrapper.find('[data-event-id="first"].v-timeline__slot').exists()).toBe(true)
+    expect(api(wrapper).getSelection().map((event) => event.id)).toEqual(['first'])
+    await wrapper.get('[data-event-id="first"].v-timeline__hit').trigger('click')
+    await settle()
+    expect(wrapper.find('[data-event-id="second"].v-timeline__slot').exists()).toBe(true)
+    expect(api(wrapper).getSelection().map((event) => event.id)).toEqual(['second'])
+    await replaceProps(wrapper, { selectable: false })
+    await wrapper.get('[data-event-id="second"].v-timeline__hit').trigger('click')
+    await settle()
+    expect(wrapper.find('[data-event-id="first"].v-timeline__slot').exists()).toBe(true)
+    expect(api(wrapper).getSelection().map((event) => event.id)).toEqual(['second'])
+    await replaceProps(wrapper, { selectable: true })
+    const selects = wrapper.emitted('select')?.length ?? 0
+    await wrapper.get('[data-event-id="second"].v-timeline__hit').trigger('click')
+    await settle()
+    expect(wrapper.find('[data-event-id="second"].v-timeline__slot').exists()).toBe(true)
+    expect(api(wrapper).getSelection().map((event) => event.id)).toEqual(['second'])
+    expect(wrapper.emitted('select')?.length ?? 0).toBe(selects)
+  })
+
+  it('UT-DOM-15 状態クラスは枠とマーカーと接続線へ同時に付く', async () => {
+    const at = Date.parse('2026-06-15T12:00:00.000Z')
+    const named = point('named', at, 'a.b')
+    const hidden = point('hidden', at + 1, 'a.b')
+    const wrapper = mount(VTimeline, {
+      attachTo: document.body,
+      props: { events: [named, hidden], selectable: true },
+      slots: { default: '<span>{{ event.id }}</span>' },
+    })
+    await settle()
+    api(wrapper).showRange(at - 30 * 86_400_000, at + 60_000)
+    await settle()
+    api(wrapper).setSelection([named])
+    const root = wrapper.get('.v-timeline')
+    ;(root.element as HTMLElement).focus()
+    await root.trigger('keydown', { key: 'Tab' })
+    await wrapper.get('[data-event-id="named"].v-timeline__hit').trigger('pointerenter')
+    await settle()
+    const token = `v-timeline__category-${CSS.escape('a.b')}`
+    for (const selector of ['.v-timeline__slot', '.v-timeline__marker', '.v-timeline__link']) {
+      const node = wrapper.get(`[data-event-id="named"]${selector}`)
+      expect(node.classes()).toEqual(expect.arrayContaining([
+        token,
+        'v-timeline__selected',
+        'v-timeline__focused',
+        'v-timeline__hovered',
+      ]))
+    }
+    await wrapper.get('[data-event-id="hidden"].v-timeline__hit').trigger('pointerenter')
+    expect(wrapper.get('.v-timeline__slot').classes()).not.toContain('v-timeline__hovered')
+    expect(wrapper.get('[data-event-id="hidden"].v-timeline__marker').classes()).toContain('v-timeline__hovered')
+    expect(root.classes()).not.toContain('v-timeline__focused')
+  })
+
+  it('UT-DOM-16 multiline は type 列を置き、false では軸を 1 本のままにする', async () => {
+    const at = Date.parse('2026-06-15T00:00:00.000Z')
+    const single = mount(VTimeline, { props: { events: [point('one', at)], multiline: false } })
+    await settle()
+    api(single).showRange(at - 86_400_000, at + 86_400_000)
+    await settle()
+    const axisLines = single.findAll('.v-timeline__axis > line').filter((line) => !line.classes().includes('v-timeline__link'))
+    expect(axisLines).toHaveLength(1)
+    expect(axisLines[0].attributes('x1')).toBe('64')
+    const far = point('far', at + 400 * 86_400_000, 'away')
+    const folded = point('folded', at + 1, 'near')
+    const multi = mount(VTimeline, {
+      props: {
+        multiline: true,
+        events: [point('near', at, 'near'), folded, far],
+        markerStyles: { near: { size: 48 } },
+      },
+      slots: { default: '<span>{{ event.id }}</span>' },
+    })
+    await settle()
+    api(multi).showRange(at - 30 * 86_400_000, at + 60_000)
+    await settle()
+    const lines = multi.findAll('.v-timeline__axis > line').filter((line) => !line.classes().includes('v-timeline__link'))
+    expect(lines.map((line) => line.attributes('x1'))).toEqual(['64', '76'])
+    expect(multi.findAll('.v-timeline__marker').length).toBeGreaterThanOrEqual(2)
+    const titles = multi.findAll('.v-timeline__title')
+    expect(titles.map((title) => title.text())).toEqual(['near', 'away'])
+    expect(titles[0].classes().some((name) => name.endsWith('-title'))).toBe(true)
+    expect(titles[0].attributes('style')).toContain('color: #334155')
+    expect(titles[0].attributes('style')).toContain('left: 64px')
+    expect(titles[1].attributes('style')).toContain('left: 76px')
+    const rect = multi.get('.v-timeline__index-bg')
+    expect(Number(rect.attributes('x')) + Number(rect.attributes('width'))).toBeCloseTo(56)
+    expect(multi.get('.v-timeline').attributes('style')).toContain('overflow-x: hidden')
+    const css = readFileSync(resolve(process.cwd(), 'src/VTimeline.vue'), 'utf8')
+    expect(css).toContain('transform: translateY(-50%) rotate(90deg)')
+    expect(css).toContain('transform-origin: left center')
+    expect(css).toContain('font-size: 10px')
+    expect(css).toContain('line-height: 12px')
+    expect(css).toContain('background: #fff')
+    expect(css).toContain('pointer-events: none')
+    rootWidth = 800
+    const many = Array.from({ length: 7 }, (_, index) => point(`t${index}`, at + index * 86_400_000, `type-${index}`))
+    const wide = mount(VTimeline, { props: { events: many, multiline: true } })
+    await settle()
+    api(wide).showRange(at - 86_400_000, at + 8 * 86_400_000)
+    await settle()
+    expect(wide.get('.v-timeline').attributes('style')).toContain('142px 646px 12px')
+    expect(wide.get('.v-timeline__axis-host').attributes('style')).toContain('width: 142px')
+  })
+
+  it('UT-DOM-17 キーは根がフォーカスを持つときだけ範囲と内部フォーカスを動かす', async () => {
+    const at = Date.parse('2026-06-15T12:00:00.000Z')
+    const early = point('early', at - 40 * 86_400_000)
+    const shown = point('shown', at)
+    const folded = point('folded', at + 1)
+    const wrapper = mount(VTimeline, {
+      attachTo: document.body,
+      props: { events: [shown, folded, early], selectable: true, direction: 'older-bottom' },
+      slots: { default: '<span>{{ event.id }}</span>' },
+    })
+    await settle()
+    const start = at - 30 * 86_400_000
+    const end = at + 60_000
+    api(wrapper).showRange(start, end)
+    await settle()
+    const root = wrapper.get('.v-timeline')
+    const read = () => ({
+      startMs: Number(root.attributes('data-start')),
+      endMs: Number(root.attributes('data-end')),
+    })
+    const button = wrapper.get('button').element as HTMLButtonElement
+    button.focus()
+    const parked = read()
+    await root.trigger('keydown', { key: 'PageDown' })
+    expect(read()).toEqual(parked)
+    ;(root.element as HTMLElement).focus()
+    expect(document.activeElement).toBe(root.element)
+    await root.trigger('keydown', { key: 'PageDown' })
+    const down = read()
+    expect(down).toEqual(panRange({ startMs: start, endMs: end }, plotHeight / 2, plotHeight, 'older-bottom'))
+    await root.trigger('keydown', { key: 'PageUp' })
+    expect(read()).toEqual({ startMs: start, endMs: end })
+    await root.trigger('keydown', { key: 'PageUp', shiftKey: true })
+    const zoomed = read()
+    expect(zoomed.endMs - zoomed.startMs).toBeCloseTo((end - start) / Math.sqrt(2))
+    expect((zoomed.startMs + zoomed.endMs) / 2).toBeCloseTo((start + end) / 2)
+    api(wrapper).showRange(start, end)
+    await settle()
+    ;(root.element as HTMLElement).focus()
+    await root.trigger('keydown', { key: 'PageDown', shiftKey: true })
+    const widened = read()
+    expect(widened.startMs).toBeCloseTo(zoomRange(
+      { startMs: start, endMs: end },
+      plotHeight / 2,
+      plotHeight,
+      Math.sqrt(2),
+      'older-bottom',
+    ).startMs)
+    const focus = mount(VTimeline, {
+      attachTo: document.body,
+      props: { events: [shown, folded, early], selectable: true },
+      slots: { default: '<span>{{ event.id }}</span>' },
+    })
+    await settle()
+    api(focus).showRange(start, end)
+    await settle()
+    expect(focus.find('[data-event-id="folded"].v-timeline__slot').exists()).toBe(false)
+    const focusRoot = focus.get('.v-timeline')
+    ;(focusRoot.element as HTMLElement).focus()
+    await focusRoot.trigger('keydown', { key: 'Tab' })
+    await settle()
+    expect(focus.get('[data-event-id="early"].v-timeline__marker').classes()).toContain('v-timeline__focused')
+    expect((Number(focusRoot.attributes('data-start')) + Number(focusRoot.attributes('data-end'))) / 2).toBeCloseTo(at - 40 * 86_400_000)
+    await focusRoot.trigger('keydown', { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).not.toBe(focusRoot.element)
+    api(focus).showRange(start, end)
+    await settle()
+    ;(focusRoot.element as HTMLElement).focus()
+    await focusRoot.trigger('keydown', { key: 'Tab' })
+    await focusRoot.trigger('keydown', { key: 'Tab' })
+    await focusRoot.trigger('keydown', { key: 'Tab' })
+    await settle()
+    expect(focus.find('[data-event-id="folded"].v-timeline__slot').exists()).toBe(true)
+    const indexText = () => focus.findAll('.v-timeline__index').map((node) => node.text()).join('|')
+    const indexBefore = indexText()
+    await focusRoot.trigger('keydown', { key: ' ' })
+    await settle()
+    expect(api(focus).getSelection().map((event) => event.id)).toEqual(['folded'])
+    expect(indexText()).toBe(indexBefore)
+    await focusRoot.trigger('keydown', { key: 'Tab' })
+    expect(document.activeElement).not.toBe(focusRoot.element)
+    const empty = mount(VTimeline, { props: { events: [] }, attachTo: document.body })
+    await settle()
+    const emptyRoot = empty.get('.v-timeline')
+    ;(emptyRoot.element as HTMLElement).focus()
+    await emptyRoot.trigger('keydown', { key: 'Tab' })
+    expect(document.activeElement).not.toBe(emptyRoot.element)
+    ;(focusRoot.element as HTMLElement).focus()
+    await focusRoot.trigger('keydown', { key: 'Tab' })
+    await replaceProps(focus, { events: [shown, folded] })
+    await settle()
+    expect(document.activeElement).not.toBe(focusRoot.element)
+    expect(focus.props()).not.toHaveProperty('keymap')
+  })
+
+  it('UT-DOM-18 scrollTo は開始瞬間を中央へ置き、補間は操作で止まる', async () => {
+    const start = Date.parse('2026-06-15T03:04:05.000Z')
+    const event = {
+      id: 'span',
+      start,
+      end: start + 10 * 86_400_000,
+      granularity: 'second' as const,
+      type: 'note',
+    }
+    const hidden = point('hidden', start + 1)
+    const viewStart = start - 2 * 86_400_000
+    const viewEnd = start + 2 * 86_400_000
+    const wrapper = mount(VTimeline, {
+      props: { events: [event, hidden] },
+      slots: { default: '<span>{{ event.id }}</span>' },
+    })
+    await settle()
+    api(wrapper).showRange(viewStart, viewEnd)
+    await settle()
+    const shiftedStart = start - 6 * 86_400_000
+    const shiftedEnd = start - 2 * 86_400_000
+    const span = shiftedEnd - shiftedStart
+    for (const delay of [undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      api(wrapper).showRange(shiftedStart, shiftedEnd)
+      api(wrapper).scrollTo(event, delay)
+      await nextTick()
+      const currentStart = Number(wrapper.attributes('data-start'))
+      const currentEnd = Number(wrapper.attributes('data-end'))
+      expect(currentEnd - currentStart).toBeCloseTo(span)
+      expect((currentStart + currentEnd) / 2).toBeCloseTo(start)
+      expect(currentEnd).toBeLessThan(start + 10 * 86_400_000)
+    }
+    expect(() => api(wrapper).scrollTo(point('missing', start))).not.toThrow()
+    expect(Number(wrapper.attributes('data-start'))).toBeCloseTo(start - span / 2)
+    api(wrapper).showRange(start - 30 * 86_400_000, start + 60_000)
+    await settle()
+    expect(wrapper.find('[data-event-id="hidden"].v-timeline__slot').exists()).toBe(false)
+    api(wrapper).scrollTo(hidden)
+    await settle()
+    expect(wrapper.find('[data-event-id="hidden"].v-timeline__slot').exists()).toBe(true)
+    api(wrapper).showRange(shiftedStart, shiftedEnd)
+    await settle()
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.push(callback)
+      return frames.length
+    })
+    vi.stubGlobal('cancelAnimationFrame', () => {
+      frames.length = 0
+    })
+    vi.spyOn(performance, 'now').mockReturnValue(0)
+    api(wrapper).scrollTo(event, 10)
+    expect(frames).toHaveLength(1)
+    const step = frames[0]
+    step(5_000)
+    await nextTick()
+    const mid = Number(wrapper.attributes('data-start'))
+    const targetStart = start - span / 2
+    expect(mid).toBeGreaterThan(shiftedStart)
+    expect(mid).toBeLessThan(targetStart)
+    const pending = frames[frames.length - 1]
+    wrapper.get('.v-timeline').element.dispatchEvent(new WheelEvent('wheel', {
+      deltaY: 120,
+      bubbles: true,
+      cancelable: true,
+    }))
+    await nextTick()
+    const interrupted = Number(wrapper.attributes('data-start'))
+    pending(10_000)
+    await nextTick()
+    expect(Number(wrapper.attributes('data-start'))).toBe(interrupted)
+    expect(interrupted).not.toBeCloseTo(targetStart)
   })
 })

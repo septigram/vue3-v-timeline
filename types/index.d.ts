@@ -24,8 +24,8 @@ export type ScaleUnit =
 
 export interface TimelineEvent {
   id: string
-  start: TimeInput
-  end: TimeInput
+  start: TimeInput | null
+  end: TimeInput | null
   granularity: Granularity
   type: string
 }
